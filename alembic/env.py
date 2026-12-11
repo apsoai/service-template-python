@@ -9,10 +9,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
 
-from app.database import Base
-
 # Import all models here so Alembic can detect them
-from app.autogen.models import *
+from app.autogen.models import *  # noqa: F403
+from app.database import Base
 
 config = context.config
 
