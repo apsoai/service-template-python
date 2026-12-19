@@ -51,6 +51,7 @@ include = '\.pyi?$'
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["app/autogen"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
