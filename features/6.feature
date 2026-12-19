@@ -1,82 +1,74 @@
 @issue-6
-Feature: Agent guidance files in the Python service template
-  As a developer who scaffolds an Apso Python service
-  I want AGENTS.md, CLAUDE.md and Copilot instructions in the generated repo
-  So that a coding agent edits .apsorc and app/extensions/ instead of generated code
+Feature: Agent guidance files for the Python service template
+  As a coding agent working in a generated Python Apso service
+  I want AGENTS.md, CLAUDE.md, and .github/copilot-instructions.md in the template
+  So that I follow Apso rules without the MCP server connected
 
-  @api @smoke @positive
-  Scenario: [6.1] The template ships the three guidance files
-    Given the template repository at the branch head
-    Then the file "AGENTS.md" exists at the repository root
-    And the file "CLAUDE.md" exists at the repository root
-    And the file ".github/copilot-instructions.md" exists
+  @e2e @smoke @positive
+  Scenario: [6.1] Add AGENTS.md, CLAUDE.md, and .github/copilot-instructions.md at template paths
+    Given the repository root is "apsoai/service-template-python"
+    When I inspect the committed files in the template
+    Then "AGENTS.md" exists at the repository root
+    And "CLAUDE.md" exists at the repository root
+    And ".github/copilot-instructions.md" exists at ".github/copilot-instructions.md"
+    And each file references "app/autogen/", "app/extensions/", and ".apsorc"
+    And "features/6.feature" exists and contains this feature
 
-  @api @critical @negative
-  Scenario: [6.2] The template does not ship a Cursor rules file
-    Given the template repository at the branch head
-    Then the file ".cursor/rules/apso.mdc" does not exist
+  @e2e @critical @positive
+  Scenario: [6.2] Reference verified CLI commands, MCP tools, resources, and https://docs.apso.ai/agents/rules
+    Given "AGENTS.md", "CLAUDE.md", and ".github/copilot-instructions.md" exist
+    When I inspect the commands, tools, resources, override warnings, and documentation links
+    Then "AGENTS.md" lists "apso schema validate", "apso generate", "apso doctor", "apso migrate", "apso migrate sandbox --apply", "apso dev", and "apso deploy"
+    And "AGENTS.md" states that "apso migrate sandbox --apply" updates the local snapshot only
+    And "AGENTS.md" lists "design_schema", "validate_schema", "scaffold_api", "setup_auth", "start_dev_server", "deploy_api", "diagnose", and "report_issue"
+    And "AGENTS.md" lists "apso://current-schema" and "apso://schema-guide"
+    And all three files link to "https://docs.apso.ai/agents/rules"
+    And "AGENTS.md" states that Python ignores "http": false and directs overrides to a custom APIRouter before "app.include_router(autogen_router)" in "app/main.py"
+    And "AGENTS.md" warns that a custom APIRouter does not inherit "require_auth" or "require_permission" and overrides matching paths and methods only
+    And "AGENTS.md" contains "Verified against apsoai/cli v1.4.0 on 2026-12-19"
 
-  @api @critical @positive
-  Scenario: [6.3] CLAUDE.md is a short pointer to AGENTS.md
-    When I read "CLAUDE.md"
-    Then it contains "Read `AGENTS.md`"
-    And it has at most 30 lines
+  @e2e @critical @positive
+  Scenario: [6.3] Record shipped Python scopeBy enforcement and pending apsoai/cli#156 guards
+    Given "AGENTS.md" exists at the repository root
+    When I inspect the tenant scoping rule in "AGENTS.md"
+    Then "AGENTS.md" states that Python enforces "scopeBy" on generated routes
+    And "AGENTS.md" cites closed "apsoai/cli#153" and open "apsoai/cli#156" for "app/extensions/"
+    And "AGENTS.md" states that missing or invalid credentials return "401" before tenant checks
+    And "AGENTS.md" states that authenticated service callers with "service_id" bypass tenant scoping independently of "bypassRoles"
+    And "AGENTS.md" states that authenticated users matching "bypassRoles" bypass tenant scoping independently of "service_id"
+    And "AGENTS.md" states that authenticated callers without an exemption who lack scope values return "403"
 
-  @api @critical @negative
-  Scenario: [6.4] The guidance files contain no em dashes
-    When I read "AGENTS.md", "CLAUDE.md" and ".github/copilot-instructions.md"
-    Then none of them contains the character U+2014
+  @e2e @critical @negative
+  Scenario: [6.4] Omit .cursor/rules/apso.mdc from the template repository
+    Given the repository root is "apsoai/service-template-python"
+    When I run "git ls-files .cursor/rules/apso.mdc"
+    Then the command returns empty output
 
-  @api @critical @negative
-  Scenario: [6.5] Every apso command named in the files exists in the CLI
-    When I collect every "apso <command>" phrase inside backtick spans and fenced code blocks of the three files
-    Then each command is one of "schema validate", "generate", "doctor", "migrate", "dev", "deploy", "mcp serve"
-    And the only flag given to any command is "--docker" on "apso dev"
+  @e2e @critical @negative
+  Scenario: [6.5] Reject broken /rules URL and stale autogen, migrate, or scopeBy claims
+    Given "AGENTS.md", "CLAUDE.md", and ".github/copilot-instructions.md" exist
+    When I scan all three files for broken links, stale claims, and required rules
+    Then no file contains "https://docs.apso.ai/rules"
+    And no file contains "deleted and rewritten"
+    And no file contains "not shipped yet"
+    And no file contains "never deletes them"
     And no file contains "apso migrate --apply"
+    And "AGENTS.md" mentions "Generated with Apso" stale cleanup when "entities" is non-empty and skipped when empty
+    And "AGENTS.md" mentions "bi_directional": false for unidirectional "ManyToOne" and states self-references stay unidirectional
+    And "AGENTS.md" warns against invented ".apsorc" syntax and destructive migration or "apso deploy" risk
+    And "AGENTS.md" documents "enum" "values", SQL reserved word "table", "index": true on "ManyToOne", and lowercase module filenames for PascalCase singular entities
 
-  @api @critical @positive
-  Scenario: [6.6] AGENTS.md lists the real MCP tools and resource
-    When I read "AGENTS.md"
-    Then it names the tools "design_schema", "validate_schema", "scaffold_api", "setup_auth", "start_dev_server", "deploy_api", "diagnose" and "report_issue"
-    And it names the schema tools "get_schema", "add_entity" and "add_field"
-    And it names the resource "apso://current-schema"
+  @e2e @regression @edge-case
+  Scenario: [6.6] Exclude em dash characters from all three guidance files
+    Given "AGENTS.md", "CLAUDE.md", and ".github/copilot-instructions.md" exist
+    When I inspect every character in all three files
+    Then none of the three files contains the em dash character "\u2014"
 
-  @api @critical @negative
-  Scenario: [6.7] The rules link points at the page that resolves
-    When I read "AGENTS.md", "CLAUDE.md" and ".github/copilot-instructions.md"
-    Then each links to "https://docs.apso.ai/agents/rules"
-    And none contains "https://docs.apso.ai/rules"
-
-  @api @critical @positive
-  Scenario: [6.8] The scopeBy rule states the shipped Python enforcement
-    When I read "AGENTS.md" and ".github/copilot-instructions.md"
-    Then each says generated services enforce "scopeBy" when auth is configured
-    And each says code in "app/extensions/" checks tenant access by hand
-    And neither contains "not shipped yet"
-
-  @api @regression @edge-case
-  Scenario: [6.9] Paths named in the files match the template layout
-    When I read "AGENTS.md", "CLAUDE.md" and ".github/copilot-instructions.md"
-    Then each names "app/autogen/" and "app/extensions/"
-    And none contains "src/autogen" or "src/extensions"
-    And the directories "app/autogen/models", "app/autogen/routers", "app/autogen/schemas", "app/autogen/services" and "app/extensions/middleware" exist in the template
-    And ".apsorc" has "rootFolder" "app" and "autogenFolder" "autogen"
-
-  @api @regression @negative
-  Scenario: [6.10] No TypeScript leftovers or stale claims remain
-    When I read "AGENTS.md", "CLAUDE.md" and ".github/copilot-instructions.md"
-    Then none contains "deleted and rewritten", "controllers", "DTOs" or "then build"
-    And ".github/copilot-instructions.md" contains "start the app"
-
-  @api @regression @positive
-  Scenario: [6.11] AGENTS.md explains migrations and route overrides for Python
-    When I read "AGENTS.md"
-    Then it contains "alembic upgrade head"
-    And it says "apso deploy" applies migrations
-    And it says to register your own APIRouter before "autogen_router" in "app/main.py"
-
-  @api @regression @edge-case
-  Scenario: [6.12] The guidance tests skip once the repo holds a user's schema
-    Given ".apsorc" has a non-empty "entities" list
-    When I run "python3 -m pytest -q"
-    Then the tests in "tests/test_agent_guidance.py" are reported as skipped
+  @e2e @regression @edge-case
+  Scenario: [6.7] Keep CLAUDE.md as a short pointer to AGENTS.md with app/ paths
+    Given "AGENTS.md", "CLAUDE.md", and ".github/copilot-instructions.md" exist
+    When I inspect the length, content, and paths of all three files
+    Then "CLAUDE.md" directs readers to "AGENTS.md"
+    And "CLAUDE.md" has 25 lines or fewer
+    And "CLAUDE.md" mentions "app/autogen/" overwrite and "Generated with Apso" stale cleanup
+    And no file contains a bare "autogen/" or "extensions/" path outside fenced code blocks

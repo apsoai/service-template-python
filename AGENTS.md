@@ -1,96 +1,110 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in this repository.
+Operating contract for AI coding agents in this repository.
 
-This is an **Apso** service: a FastAPI + SQLAlchemy backend generated from a declarative schema.
-The full rules are at <https://docs.apso.ai/agents/rules>. The essentials are below. Read them
-before writing any backend code.
+This repository is an **Apso** service: a FastAPI + SQLAlchemy CRUD data application generated from a declarative schema. Put domain rules in the calling BFF, or explicitly inside `app/extensions/` when a service adds custom handlers. Read the full rules at <https://docs.apso.ai/agents/rules> before you change backend code.
 
 ## The contract
 
-`.apsorc` at the project root is the source of truth for entities, fields, relationships, auth,
-tenant scope, and indexes. To change the backend, change `.apsorc` and regenerate. Do not
-hand-write what the generator produces.
+`.apsorc` at the repository root is the source of truth for entities, fields, relationships, auth, tenant scope, and indexes. Edit `.apsorc` only for schema changes, then run `apso generate`. Do not hand-write models, routers, schemas, services, or migrations that the generator produces.
 
 ## Hard rules
 
-1. **Never edit anything under `app/autogen/`.** It is overwritten on every
-   `apso generate`. Models, routers, schemas, and services all live there.
-2. **Put product code in `app/extensions/`.**
-3. **Define each relationship exactly once** in the top-level `relationships` array. Apso
-   generates the inverse side; defining both produces duplicate properties. Use
-   `"bi_directional": true` if you need the inverse.
-4. **Never invent `.apsorc` syntax.** Every valid key is documented at the link above. If a key
-   is not documented, it does not exist, so say so instead of guessing.
-5. **Scope tenant-owned entities with `scopeBy`.** Generated services
-   enforce `scopeBy` when auth is configured: every generated query is scoped to the caller's
-   tenant and creates set the tenant for you (CLI 0.57.0 or later). Code in `app/extensions/`
-   that queries the database itself is not scoped for you, so it checks tenant access by hand
-   and the pull request says so. Say out loud which entities are intentionally global.
-6. **State destructive migration and deployment risk before acting.** `apso deploy` pushes code
-   and runs migrations against a real database.
+1. **Do not edit files under `app/autogen/`.** Models, routers, schemas, and services live there. When `entities` is non-empty, `apso generate` overwrites generated files and removes stale files under `app/autogen/` that carry the `"Generated with Apso"` header. Files without that header stay on disk. An empty `entities` list skips stale cleanup.
+2. **Put product code in `app/extensions/`.** `apso generate` preserves `app/extensions/`.
+3. **Define each relationship once** in the top-level `relationships` array. `OneToMany` and `ManyToOne` are bidirectional by default. Set `"bi_directional": false` on `ManyToOne` only to keep a foreign-key-only unidirectional relationship. Keep self-referencing relationships unidirectional.
+4. **Do not invent `.apsorc` syntax.** Use only keys documented at <https://docs.apso.ai/agents/rules>. If a key is not documented, report that gap instead of guessing.
+5. **Scope tenant-owned entities with `scopeBy`.** Python enforces `scopeBy` on generated routes (shipped in closed `apsoai/cli#153`):
+   - Missing or invalid credentials return HTTP `401` before tenant checks.
+   - Authenticated service callers with `service_id` (a valid API key) bypass tenant scoping independently of `bypassRoles`.
+   - Authenticated users whose roles match configured `bypassRoles` bypass tenant scoping independently of `service_id`.
+   - Authenticated callers without an exemption who lack required scope values return HTTP `403`.
+   - Custom routes and direct database queries in `app/extensions/` are not automatically scoped yet (tracked in open `apsoai/cli#156`). Enforce tenant access explicitly in `app/extensions/` and note the check in the pull request. State which entities are intentionally global.
+6. **Warn about destructive migration and deployment risk before you act.** Review generated migrations carefully before you run them against real data. `apso deploy` pushes code and applies migrations to the deployed database.
 
-## The loop
+## Command loop
+
+Schema and code generation:
 
 ```bash
-# edit .apsorc
+# Edit .apsorc first
 apso schema validate
-apso generate            # writes app/autogen/
+apso generate                  # Writes app/autogen/
 apso doctor
 ```
 
-Database and runtime:
+Migrations, local run, and deployment:
 
 ```bash
-apso migrate             # writes the migration and tests it on a local copy of the database
-alembic upgrade head     # applies it to your local database
-apso dev                 # local dev server
-apso dev --docker        # the docker compose stack
-apso deploy              # pushes code and applies migrations to the deployed database
+apso migrate                   # Creates Alembic migrations and tests them in a sandbox
+apso migrate sandbox --apply   # Updates the local snapshot only (not a production database)
+alembic upgrade head           # Applies migrations to your local database
+apso dev                       # Starts the local dev server (--docker, --build)
+apso deploy                    # Pushes code and applies migrations (--env, --no-wait)
 ```
 
-Alembic runs the migrations; generated versions land under `alembic/versions/`. Locally you apply
-them with `alembic upgrade head`. `apso deploy` applies them to the deployed database.
+Generated Alembic versions land under `alembic/versions/`. `apso migrate` accepts `--baseline`, `--answer`, `--seed`, `--check`, `--accept-loss`, `--name`, `--skip-generate`, `--skip-verify`, and `--json`. Do not run `apso migrate sandbox --apply` expecting changes on a production database; it updates the local snapshot only.
 
 ## Layout
 
-```
+```text
 app/
-  autogen/            GENERATED, never edit
+  autogen/            GENERATED, do not edit
     models/  routers/  schemas/  services/
-  extensions/
+  extensions/         Custom code and middleware (preserved)
     middleware/
+  observability/      OpenTelemetry tracing setup
+  database.py
   main.py
 alembic/
-.apsorc               the schema contract
+  versions/           Generated Alembic migrations
+scripts/
+  secret-scan.sh
+.apsorc               Schema contract
 ```
 
-`rootFolder` is `app` and `autogenFolder` is `autogen` in this template.
+In this template, `.apsorc` sets `"rootFolder": "app"` and `"autogenFolder": "autogen"`.
 
 ## Overriding a generated route
 
-`"http": false` on an entity does nothing in this template. It does not suppress the
-router. FastAPI matches routes in registration order, so to override a generated route, register
-your own `APIRouter` before `autogen_router` in `app/main.py`.
+The Python generator ignores `"http": false` on an entity. It does not suppress the generated router.
+
+To override a generated route, register a custom `APIRouter` from `app/extensions/` before `app.include_router(autogen_router)` in `app/main.py`:
+
+```python
+from app.autogen import autogen_router  # noqa: E402
+
+app.include_router(my_custom_router)
+app.include_router(autogen_router)
+```
+
+**Warning: custom routers do not inherit generated access controls.** `autogen_router` attaches `Depends(require_auth)` (and `Depends(require_permission)` when configured) and enforces `scopeBy`. A custom `APIRouter` mounted directly on `app` does not inherit `require_auth`, `require_permission`, or tenant scope. Enforce authentication, permissions, and tenant scope explicitly on every custom handler. Earlier registration overrides matching paths and methods only; unmatched generated endpoints stay reachable.
 
 ## Traps
 
-- `enum` fields require a `values` array.
-- Entity names that derive to SQL reserved words (`Order`, then `order`) need an explicit
-  `"table"` value on the entity.
-- Index every `ManyToOne` you intend to filter by: `"index": true` on the relationship.
-- Entity names are PascalCase and singular in `.apsorc` (`ProjectMember`); generated Python module
-  filenames are lowercased. Do not rename the generated files.
+- **`enum` fields require `"values"`.** Supply a non-empty `"values"` array for every `enum` field.
+- **SQL reserved words need `"table"`.** Set an explicit `"table"` name on an entity when its derived snake_case name is a SQL reserved word (for example, `Order` derives to `order`).
+- **Foreign key indexes are explicit.** Set `"index": true` on a `ManyToOne` relationship to create a foreign key index. DDL does not index `ManyToOne` columns automatically.
+- **Use singular `PascalCase` entity names.** Name entities like `ProjectMember` in `.apsorc`. The Python generator lowercases module filenames under `app/autogen/models/`, `app/autogen/routers/`, `app/autogen/services/`, and `app/autogen/schemas/`. Do not rename generated files.
 
 ## MCP
 
-If the Apso MCP server is connected (`apso mcp serve`), prefer its tools over shelling out:
-`design_schema`, `validate_schema`, `scaffold_api`, `setup_auth`, `start_dev_server`,
-`deploy_api`, `diagnose` and `report_issue`. It also registers granular schema tools such as
-`get_schema`, `add_entity` and `add_field`. Read `apso://current-schema` before proposing changes.
+When the Apso MCP server is connected (`apso mcp serve`), prefer its tools over shell commands:
+
+- Tools: `design_schema`, `validate_schema`, `scaffold_api`, `setup_auth`, `start_dev_server`, `deploy_api`, `diagnose`, `report_issue`.
+- Resources: read `apso://current-schema` before you propose changes, and read `apso://schema-guide` for schema conventions.
 
 ## Before you finish
 
-Validate passes, the app imports and starts, `apso doctor` is clean, one real product workflow was
-exercised end to end, every tenant-owned entity is scoped, and nothing under `app/autogen/` was
-modified.
+- `apso schema validate` passes.
+- The app imports and starts cleanly.
+- `apso doctor` passes.
+- One real product workflow passes end to end.
+- Every tenant-owned entity sets `scopeBy`, and custom handlers in `app/extensions/` enforce tenant access explicitly.
+- No files under `app/autogen/` have manual edits.
+
+## Drift ownership
+
+Verified against apsoai/cli v1.4.0 on 2026-12-19.
+
+Update `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `tests/test_agent_guidance.py` together when `apsoai/cli#156` closes or when `apsoai/cli` changes Python commands, MCP tools, or guard behavior.
