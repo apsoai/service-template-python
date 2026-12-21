@@ -188,6 +188,7 @@ You should see `[otel] tracing enabled (...)` on startup, and traces begin flowi
 | `OTEL_SERVICE_NAME` | `service.name` reported on every trace. | falls back to `APP_NAME`, then the `.apsorc` serviceName, then `apso-service` |
 | `APSO_TELEMETRY` | Set to `off` to disable tracing no matter what else is set. | unset |
 | `OTEL_ENABLED` | Force-enable (`true`/`1`/`yes`/`on`) or force-disable (`false`/`0`/`no`/`off`), overriding endpoint detection. | unset |
+| `APSO_TRACE_SQL` | Local debugging only. Set to `true`, `1` or `yes` to keep SQL statement text and database error details on exported spans. By default the exporter strips SQL statement text and SQL error text before export and keeps span names such as `SELECT apso_db` and timings. | unset (SQL text stripped) |
 
 Standard `OTEL_*` environment variables (headers, resource attributes, sampling) are honored by the OpenTelemetry SDK as well.
 
