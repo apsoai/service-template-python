@@ -124,7 +124,8 @@ Feature: SQL statement text stays off exported spans by default
     Given APSO_TRACE_SQL is unset
     When a span with "http.route" "/users" has an exception event of type "builtins.ValueError" whose "exception.stacktrace" contains "[SQL: INSERT INTO users VALUES (?)]" and "alice@example.com"
     And a span with "http.route" "/orders" has error status "IntegrityError: UNIQUE failed [SQL: INSERT INTO orders VALUES (?)] [parameters: ('alice@example.com',)]" and no events
-    And both spans are exported
+    And request spans have bare "IntegrityError", "UniqueViolationError" and "NoResultFound" status descriptions with "alice@example.com" and no events
+    And all spans are exported
     Then the "/users" exception event keeps "exception.type" "builtins.ValueError" and has no "exception.message" or "exception.stacktrace"
     And the "/orders" span keeps status code ERROR with no status description
     And no exported value contains "alice@example.com"

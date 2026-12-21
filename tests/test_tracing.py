@@ -361,7 +361,19 @@ def test_9_10_stable_semconv_and_scope_only_db_spans_are_redacted(otel):
     assert first.attributes["db.system.name"] == "postgresql"
 
 
-def test_9_11_sql_error_text_stripped_from_chained_or_eventless_request_spans(otel):
+@pytest.mark.parametrize(
+    "orders_error",
+    [
+        f"IntegrityError: UNIQUE failed [SQL: INSERT INTO orders VALUES (?)] [parameters: ('{ALICE}',)]",
+        f"IntegrityError: duplicate key {ALICE}",
+        f"UniqueViolationError: duplicate key {ALICE}",
+        f"(UniqueViolationError): duplicate key {ALICE}",
+        f"NoResultFound: No row for {ALICE}",
+    ],
+)
+def test_9_11_sql_error_text_stripped_from_chained_or_eventless_request_spans(
+    otel, orders_error
+):
     from opentelemetry.trace import Status, StatusCode
 
     otel.setup()
@@ -381,10 +393,6 @@ def test_9_11_sql_error_text_stripped_from_chained_or_eventless_request_spans(ot
             },
         )
         span.set_status(Status(StatusCode.ERROR, "ValueError: wrapped"))
-    orders_error = (
-        "IntegrityError: UNIQUE failed [SQL: INSERT INTO orders VALUES (?)] "
-        f"[parameters: ('{ALICE}',)]"
-    )
     with tracer.start_as_current_span(
         "POST /orders", attributes={"http.route": "/orders"}
     ) as span:

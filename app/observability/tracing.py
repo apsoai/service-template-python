@@ -99,7 +99,20 @@ def _is_sql_error_event(event: Any) -> bool:
 def _is_sql_error_text(description: Optional[str]) -> bool:
     if not description:
         return False
-    return _SQL_MARKER in description or bool(_SQL_ERROR_NAME_RE.match(description))
+    if _SQL_MARKER in description or _SQL_ERROR_NAME_RE.match(description):
+        return True
+
+    from asyncpg import exceptions as asyncpg_errors
+    from sqlalchemy import exc as sqlalchemy_errors
+
+    match = re.match(r"^\(?([A-Za-z_]\w*)\b", description)
+    if not match:
+        return False
+    for module in (sqlalchemy_errors, asyncpg_errors):
+        error_type = getattr(module, match.group(1), None)
+        if isinstance(error_type, type) and issubclass(error_type, Exception):
+            return True
+    return False
 
 
 def _redacted_db_name(span: Any, attrs: dict) -> str:
