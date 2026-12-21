@@ -15,8 +15,9 @@ This mirrors the built-in OpenTelemetry wiring in the Apso TypeScript template.
 import json
 import logging
 import os
+import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 logger = logging.getLogger("otel")
 
@@ -48,6 +49,197 @@ def _tracing_enabled() -> bool:
     if flag in _FALSY:
         return False
     return bool(_env("OTEL_EXPORTER_OTLP_ENDPOINT"))
+
+
+# Values of APSO_TRACE_SQL that keep SQL text on exported spans. This set
+# deliberately omits "on": SQL capture is opt-in for local debugging only.
+_SQL_TRUTHY = {"1", "true", "yes"}
+
+_SQLALCHEMY_SCOPE = "opentelemetry.instrumentation.sqlalchemy"
+_DB_SYSTEM_KEYS = ("db.system", "db.system.name")
+_DB_TEXT_KEYS = ("db.statement", "db.query.text")
+_DB_TEXT_PREFIXES = ("db.query.parameter.",)
+_DB_OPERATION_KEYS = ("db.operation", "db.operation.name")
+_DB_NAME_KEYS = ("db.name", "db.namespace")
+_EXCEPTION_TEXT_KEYS = ("exception.message", "exception.stacktrace")
+_SQL_ERROR_TYPE_PREFIXES = ("sqlalchemy.", "asyncpg.")
+_SQL_ERROR_NAME_RE = re.compile(r"^\(?(sqlalchemy|asyncpg)[.\w]*", re.IGNORECASE)
+_SQL_MARKER = "[SQL:"
+_LEADING_LETTERS_RE = re.compile(r"^[A-Za-z]*")
+
+
+def _sql_capture_enabled() -> bool:
+    """True only when APSO_TRACE_SQL is ``true``, ``1`` or ``yes`` (any case)."""
+    return _env("APSO_TRACE_SQL").lower() in _SQL_TRUTHY
+
+
+def _leading_letters(value: Any) -> str:
+    match = _LEADING_LETTERS_RE.match(str(value))
+    return match.group(0) if match else ""
+
+
+def _is_db_span(span: Any) -> bool:
+    attrs = span.attributes or {}
+    if any(key in attrs for key in _DB_SYSTEM_KEYS):
+        return True
+    scope = getattr(span, "instrumentation_scope", None)
+    return getattr(scope, "name", None) == _SQLALCHEMY_SCOPE
+
+
+def _is_sql_error_event(event: Any) -> bool:
+    if event.name != "exception":
+        return False
+    attrs = event.attributes or {}
+    exc_type = str(attrs.get("exception.type") or "")
+    if exc_type.startswith(_SQL_ERROR_TYPE_PREFIXES):
+        return True
+    return any(_SQL_MARKER in str(attrs.get(key) or "") for key in _EXCEPTION_TEXT_KEYS)
+
+
+def _is_sql_error_text(description: Optional[str]) -> bool:
+    if not description:
+        return False
+    return _SQL_MARKER in description or bool(_SQL_ERROR_NAME_RE.match(description))
+
+
+def _redacted_db_name(span: Any, attrs: dict) -> str:
+    """Rebuild a DB span name as ``<operation letters> <db name>``, with no literal."""
+    name = span.name or ""
+    db_name = next((str(attrs[k]) for k in _DB_NAME_KEYS if attrs.get(k)), "")
+    vendor = next((str(attrs[k]) for k in _DB_SYSTEM_KEYS if attrs.get(k)), "")
+    if name and name in (db_name, vendor):
+        return name
+    first = name.split(" ", 1)[0]
+    operation = _leading_letters(first)
+    if operation and operation == first:
+        # The instrumentor names a span "<operation> <db name>". A first token
+        # of letters only holds no literal, so the name stays as it is.
+        return name
+    tail = db_name if db_name and name.endswith(" " + db_name) else ""
+    return " ".join(part for part in (operation, tail) if part) or vendor or "db"
+
+
+def _strip_exception_text(event: Any) -> Any:
+    from opentelemetry.sdk.trace import Event
+
+    attrs = {
+        k: v for k, v in (event.attributes or {}).items() if k not in _EXCEPTION_TEXT_KEYS
+    }
+    return Event(event.name, attrs, event.timestamp)
+
+
+def _redact_span(span: Any) -> Any:
+    """
+    Return a copy of ``span`` without SQL statement text or SQL error text.
+
+    Return ``span`` itself when nothing needs to change. Never mutate ``span``.
+    """
+    from opentelemetry.sdk.trace import ReadableSpan
+    from opentelemetry.trace import Status
+
+    is_db = _is_db_span(span)
+    attrs = dict(span.attributes or {})
+    events = list(span.events or ())
+    status = span.status
+    name = span.name
+    changed = False
+
+    if is_db:
+        for key in list(attrs):
+            if key in _DB_TEXT_KEYS or key.startswith(_DB_TEXT_PREFIXES):
+                del attrs[key]
+                changed = True
+        for key in _DB_OPERATION_KEYS:
+            if key in attrs:
+                operation = _leading_letters(attrs[key])
+                if operation:
+                    attrs[key] = operation
+                else:
+                    del attrs[key]
+                changed = True
+        new_name = _redacted_db_name(span, attrs)
+        if new_name != name:
+            name = new_name
+            changed = True
+
+    has_sql_error = False
+    for index, event in enumerate(events):
+        if event.name != "exception":
+            continue
+        if is_db or _is_sql_error_event(event):
+            has_sql_error = has_sql_error or _is_sql_error_event(event)
+            if any(k in (event.attributes or {}) for k in _EXCEPTION_TEXT_KEYS):
+                events[index] = _strip_exception_text(event)
+                changed = True
+
+    if status is not None and status.description:
+        if is_db or has_sql_error or _is_sql_error_text(status.description):
+            status = Status(status.status_code)
+            changed = True
+
+    if not changed:
+        return span
+
+    return ReadableSpan(
+        name=name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=attrs,
+        events=events,
+        links=span.links,
+        kind=span.kind,
+        status=status,
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
+
+
+_exporter_cls: Optional[Any] = None
+
+
+def _make_sql_redacting_exporter_class() -> Any:
+    global _exporter_cls
+    if _exporter_cls is not None:
+        return _exporter_cls
+
+    from opentelemetry.sdk.trace.export import SpanExporter
+
+    class SqlRedactingSpanExporter(SpanExporter):
+        """
+        Wrap a span exporter and strip SQL statement text and SQL error text.
+
+        Unless APSO_TRACE_SQL is truthy at export time, database spans lose
+        ``db.statement``, ``db.query.text``, ``db.query.parameter.*``, status
+        descriptions and exception messages, and any span with a SQL error
+        loses that error text. Span names keep the operation and database name.
+        """
+
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def export(self, spans: Sequence[Any]) -> Any:
+            if not _sql_capture_enabled():
+                spans = [_redact_span(span) for span in spans]
+            return self._inner.export(spans)
+
+        def force_flush(self, timeout_millis: int = 30000) -> bool:
+            return self._inner.force_flush(timeout_millis)
+
+        def shutdown(self) -> None:
+            return self._inner.shutdown()
+
+    _exporter_cls = SqlRedactingSpanExporter
+    return _exporter_cls
+
+
+def __getattr__(name: str) -> Any:
+    # Build the exporter class lazily so importing this module never imports
+    # the OpenTelemetry SDK while tracing is off.
+    if name == "SqlRedactingSpanExporter":
+        return _make_sql_redacting_exporter_class()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _service_name() -> str:
@@ -156,7 +348,9 @@ def setup_tracing(app: Any, engine: Any = None) -> bool:
         # signal-specific *_TRACES_ENDPOINT / headers) from the environment.
         # BatchSpanProcessor exports on a background thread, so an unreachable
         # collector never blocks request handling or startup.
-        exporter = OTLPSpanExporter()
+        # SqlRedactingSpanExporter strips SQL statement text and SQL error
+        # text before export unless APSO_TRACE_SQL opts in.
+        exporter = _make_sql_redacting_exporter_class()(OTLPSpanExporter())
         provider.add_span_processor(BatchSpanProcessor(exporter))
 
         trace.set_tracer_provider(provider)
