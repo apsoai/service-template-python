@@ -126,7 +126,7 @@ else:
 def _refuse(request: Request, reason: str) -> NoReturn:
     """401. The reason goes to the log, and to the caller only on a developer's machine."""
     request_id = request.state.request_id
-    print(f"[apso] 401 {request.method} {request.url.path} request={request_id}: {reason}", flush=True)
+    request.state.apso_denied = reason
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail={"message": reason if LOCAL else "Unauthorized", "requestId": request_id},
