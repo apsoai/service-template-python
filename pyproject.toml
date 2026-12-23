@@ -28,6 +28,7 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.30.0,<2",
     "opentelemetry-instrumentation-fastapi>=0.51b0,<1",
     "opentelemetry-instrumentation-sqlalchemy>=0.51b0,<1",
+    "PyJWT[crypto]>=2.8.0",
 ]
 
 [project.optional-dependencies]

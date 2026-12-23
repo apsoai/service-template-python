@@ -1,0 +1,16 @@
+{
+  "cliVersion": "1.7.0",
+  "files": {
+    "app/autogen/__init__.py": "cea93424d76bfd7a00630410ff13e9b89d47bd2153daf75456878fdb0370a676",
+    "app/autogen/auth.py": "99d7a7d7573d8cd5395a29b9078d64ef41ca6518f61ac19a4446f3df6f6374c9",
+    "app/autogen/models/__init__.py": "090807d2a7836c44b3898b2bcd087f23d0dbadfddee1d76ffd2bc26d1c523563",
+    "app/autogen/models/types.py": "743f6216d6ccee9d3d900b61a732b293f9f59bb559aeaacfa46f0e66216b1278",
+    "app/autogen/utils/__init__.py": "698b8a2fd41585cfbcc292796a46b2e47ce44ea26557522952ebb1ba38263856",
+    "app/autogen/utils/query.py": "031f888b040cad6a03da0d8aab811035ab1a6fc3f68a4044d59f0b2bd09defc8"
+  },
+  "seeds": [
+    "app/autogen/routers/__init__.py",
+    "app/autogen/schemas/__init__.py",
+    "app/autogen/services/__init__.py"
+  ]
+}
