@@ -63,7 +63,9 @@ async def api_root():
 # Routes generated from .apsorc (`apso generate` writes app/autogen).
 # Include your own routers before this one to override a generated route.
 from app.autogen import autogen_router  # noqa: E402
+from app.autogen.request_logging import install_request_logging  # noqa: E402
 
+install_request_logging(app)
 app.include_router(autogen_router)
 
 

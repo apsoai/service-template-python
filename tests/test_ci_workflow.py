@@ -39,7 +39,7 @@ def _get_check_job(workflow: dict[Any, Any]) -> dict[str, Any]:
 
 def _get_steps(check_job: dict[str, Any]) -> list[dict[str, Any]]:
     steps = check_job.get("steps")
-    assert isinstance(steps, list) and len(steps) == 5, "Job 'check' must define 5 steps"
+    assert isinstance(steps, list) and len(steps) == 7, "Job 'check' must define 7 steps"
     for index, step in enumerate(steps, start=1):
         assert isinstance(step, dict), f"Step {index} must be a mapping"
     return steps
@@ -158,7 +158,7 @@ def test_13_1_configures_pr_checks_and_isolated_tools(tmp_path: Path) -> None:
     for index, step in enumerate(steps, start=1):
         _assert_no_failure_suppression(step, f"step {index}")
 
-    step_1, step_2, step_3, step_4, step_5 = steps
+    step_1, step_2, step_3, setup_node, verify_drift, pytest_step, ruff_step = steps
     assert step_1.get("uses") == "actions/checkout@v4"
     assert "run" not in step_1
 
@@ -170,8 +170,12 @@ def test_13_1_configures_pr_checks_and_isolated_tools(tmp_path: Path) -> None:
     assert not any("cache" in str(key).lower() for key in step_2_with)
 
     _assert_exact_run_step(step_3, 'python -m pip install -e ".[dev]"', "step 3")
-    _assert_exact_run_step(step_4, "pytest -q", "step 4")
-    _assert_exact_run_step(step_5, "ruff check .", "step 5")
+    assert setup_node.get("uses") == "actions/setup-node@v4"
+    assert setup_node.get("with") == {"node-version": "24"}
+    assert "run" not in setup_node
+    _assert_exact_run_step(verify_drift, "npx --yes --package=@apso/cli@latest apso generate --verify", "drift check")
+    _assert_exact_run_step(pytest_step, "pytest -q", "pytest step")
+    _assert_exact_run_step(ruff_step, "ruff check .", "Ruff step")
 
     pytest_result, ruff_result = _run_clean_fixtures(tmp_path)
     assert pytest_result.returncode == 0, pytest_result.stdout + pytest_result.stderr
@@ -211,8 +215,9 @@ def test_13_3_preserves_pytest_failure_status(tmp_path: Path) -> None:
     check_job = _get_check_job(workflow)
     steps = _get_steps(check_job)
     _assert_no_failure_suppression(check_job, "job check")
-    _assert_no_failure_suppression(steps[3], "step 4")
-    _assert_exact_run_step(steps[3], "pytest -q", "step 4")
+    pytest_step = steps[-2]
+    _assert_no_failure_suppression(pytest_step, "pytest step")
+    _assert_exact_run_step(pytest_step, "pytest -q", "pytest step")
 
     failed_result = _run_isolated_pytest(tmp_path, fixture_dir, pytest_ini, test_file)
     output = failed_result.stdout + failed_result.stderr
@@ -236,8 +241,9 @@ def test_13_4_preserves_ruff_failure_status(tmp_path: Path) -> None:
     check_job = _get_check_job(workflow)
     steps = _get_steps(check_job)
     _assert_no_failure_suppression(check_job, "job check")
-    _assert_no_failure_suppression(steps[4], "step 5")
-    _assert_exact_run_step(steps[4], "ruff check .", "step 5")
+    ruff_step = steps[-1]
+    _assert_no_failure_suppression(ruff_step, "Ruff step")
+    _assert_exact_run_step(ruff_step, "ruff check .", "Ruff step")
 
     failed_result = _run_isolated_ruff(tmp_path, ruff_toml, fixture_dir)
     output = failed_result.stdout + failed_result.stderr

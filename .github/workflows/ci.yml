@@ -20,6 +20,11 @@ jobs:
           python-version: "3.12"
       - name: Install development dependencies
         run: python -m pip install -e ".[dev]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check for generated code drift
+        run: npx --yes --package=@apso/cli@latest apso generate --verify
       - name: Run pytest
         run: pytest -q
       - name: Run Ruff

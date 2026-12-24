@@ -19,8 +19,34 @@ This repository is an **Apso** service: a FastAPI + SQLAlchemy CRUD data applica
    - Authenticated service callers with `service_id` (a valid API key) bypass tenant scoping independently of `bypassRoles`.
    - Authenticated users whose roles match configured `bypassRoles` bypass tenant scoping independently of `service_id`.
    - Authenticated callers without an exemption who lack required scope values return HTTP `403`.
-   - Custom routes and direct database queries in `app/extensions/` are not automatically scoped yet (tracked in open `apsoai/cli#156`). Enforce tenant access explicitly in `app/extensions/` and note the check in the pull request. State which entities are intentionally global.
+   - Use the generated scope helpers in custom routes and extension queries (apsoai/cli#156). State which entities are intentionally global.
 6. **Warn about destructive migration and deployment risk before you act.** Review generated migrations carefully before you run them against real data. `apso deploy` pushes code and applies migrations to the deployed database.
+
+## Tenant scope in extensions
+
+Use `Depends(scoped("Project"))` on custom routes for the scoped `Project` entity.
+It calls `require_auth` and returns a `ScopedQuery` that applies the caller's tenant scope.
+Apply the route's permission check as well.
+Use `require_permission` on paths under the generated entity path, such as `/api/projects/report`.
+For other paths, enforce the route's permission explicitly.
+
+```python
+from fastapi import APIRouter, Depends
+
+from app.autogen.auth import ScopedQuery, scoped
+from app.autogen.permissions import require_permission
+
+router = APIRouter(prefix="/api/projects", dependencies=[Depends(require_permission)])
+
+
+@router.get("/report")
+async def project_report(projects: ScopedQuery = Depends(scoped("Project"))):
+    return await projects.all()
+```
+
+For queries outside a route dependency, pass the authenticated context to
+`ScopedQuery(db, auth, "Project")`. Use its `get`, `all`, and `count` methods for reads.
+For writes, commit with `await projects.db.commit()` before the response.
 
 ## Command loop
 
@@ -78,7 +104,7 @@ app.include_router(my_custom_router)
 app.include_router(autogen_router)
 ```
 
-**Warning: custom routers do not inherit generated access controls.** `autogen_router` attaches `Depends(require_auth)` (and `Depends(require_permission)` when configured) and enforces `scopeBy`. A custom `APIRouter` mounted directly on `app` does not inherit `require_auth`, `require_permission`, or tenant scope. Enforce authentication, permissions, and tenant scope explicitly on every custom handler. Earlier registration overrides matching paths and methods only; unmatched generated endpoints stay reachable.
+**Protect each custom route.** Use the scope and permission checks from the section above. Earlier registration overrides matching paths and methods. Other generated endpoints stay reachable.
 
 ## Traps
 
@@ -100,11 +126,12 @@ When the Apso MCP server is connected (`apso mcp serve`), prefer its tools over 
 - The app imports and starts cleanly.
 - `apso doctor` passes.
 - One real product workflow passes end to end.
-- Every tenant-owned entity sets `scopeBy`, and custom handlers in `app/extensions/` enforce tenant access explicitly.
+- Every tenant-owned entity sets `scopeBy`. Custom handlers in `app/extensions/` use the scope helper and their permission check.
 - No files under `app/autogen/` have manual edits.
 
 ## Drift ownership
 
 Verified against apsoai/cli v1.4.0 on 2026-12-19.
+The scope helper examples use CLI commit `f0b4d35`.
 
-Update `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `tests/test_agent_guidance.py` together when `apsoai/cli#156` closes or when `apsoai/cli` changes Python commands, MCP tools, or guard behavior.
+Update `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, and `tests/test_agent_guidance.py` together when `apsoai/cli` changes Python commands, MCP tools, or guard behavior.
