@@ -1,5 +1,5 @@
 {
-  "cliVersion": "2.0.0",
+  "cliVersion": "2.1.0",
   "files": {
     "app/autogen/__init__.py": "cea93424d76bfd7a00630410ff13e9b89d47bd2153daf75456878fdb0370a676",
     "app/autogen/auth.py": "d3e4ba5c75c8e1a4eb5efc1b52bee1537545b7f0983f1d2f0516bdf34d154e0f",
