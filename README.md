@@ -141,6 +141,21 @@ Run tests with coverage:
 pytest --cov=app --cov-report=html
 ```
 
+### Storage compatibility
+
+`tests/test_storage_compatibility.py` generates a service from a copy of this template and starts it, with a `storage` declaration in `.apsorc` and without one.
+The test builds the Apso CLI from source. It needs Git, Node.js 24 or later, npm, and network access to GitHub and npm. It needs no database and no Apso account.
+After you add an entity to `.apsorc`, the tests that build the CLI are skipped.
+
+Test record:
+
+| Component | Tested version |
+| --- | --- |
+| Apso CLI | `2.2.1`, commit `f8a42f4` of branch `release/storage` |
+| Python | `3.12.9` |
+
+This record does not change the supported Python version, which is `>=3.11`.
+
 ## Code Quality
 
 Format code:
